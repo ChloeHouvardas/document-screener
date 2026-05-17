@@ -4,7 +4,7 @@ import statistics
 import time
 import uuid
 from collections import Counter, defaultdict
-from pathlib import Path
+from dataclasses import replace
 from typing import Any
 
 from screener.chunking import chunk_text
@@ -69,6 +69,13 @@ def summarize_records(
         "labels_changed_across_runs": labels_changed_across_runs,
         "notes": notes,
     }
+    runtime = float(summary["total_runtime_seconds"])
+    if runtime > 0:
+        summary["requests_per_minute"] = round(len(records) / runtime * 60, 2)
+        summary["chunks_per_minute"] = summary["requests_per_minute"]
+    else:
+        summary["requests_per_minute"] = 0
+        summary["chunks_per_minute"] = 0
     write_json(RUNS_DIR / f"{run_id}_summary.json", summary)
     return summary
 
@@ -81,11 +88,13 @@ def run_screening(
     benchmark_name: str,
     notes: str = "",
     run_id: str | None = None,
+    model_override: str | None = None,
 ) -> dict[str, Any]:
+    effective_settings = replace(settings, parasail_model=model_override) if model_override else settings
     run_id = run_id or make_run_id(benchmark_name)
     started_at = time.perf_counter()
     request_log_path = RUNS_DIR / f"{run_id}_requests.jsonl"
-    client = ParasailClient(settings)
+    client = ParasailClient(effective_settings)
     records: list[dict[str, Any]] = []
     document_results: list[dict[str, Any]] = []
 
@@ -124,7 +133,7 @@ def run_screening(
     summary = summarize_records(
         benchmark_name=benchmark_name,
         run_id=run_id,
-        model=settings.parasail_model,
+        model=effective_settings.parasail_model,
         started_at=started_at,
         records=records,
         document_count=len(documents),
@@ -147,13 +156,71 @@ def run_screening(
     }
 
 
+def run_model_comparison(
+    *,
+    documents: list[dict[str, Any]],
+    settings: Settings,
+    review_scope: str,
+    models: list[str],
+) -> dict[str, Any]:
+    parent_run_id = make_run_id("model_comparison")
+    child_results: list[dict[str, Any]] = []
+    for model in models:
+        result = run_screening(
+            documents=documents,
+            settings=settings,
+            review_scope=review_scope,
+            benchmark_name="model_comparison_child",
+            notes=f"Model comparison child run for {model}",
+            run_id=f"{parent_run_id}_{model.replace('/', '_').replace(':', '_')[:48]}",
+            model_override=model,
+        )
+        child_results.append(result)
+
+    comparison_rows: list[dict[str, Any]] = []
+    for result in child_results:
+        labels_by_file = {item["filename"]: item["document_label"] for item in result["documents"]}
+        comparison_rows.append(
+            {
+                "run_id": result["run_id"],
+                "model": result["summary"]["model"],
+                "document_labels": labels_by_file,
+                "total_runtime_seconds": result["summary"]["total_runtime_seconds"],
+                "average_latency_ms": result["summary"]["average_latency_ms"],
+                "p50_latency_ms": result["summary"]["p50_latency_ms"],
+                "p95_latency_ms": result["summary"]["p95_latency_ms"],
+                "failure_rate": result["summary"]["failure_rate"],
+                "retry_total": result["summary"]["retry_total"],
+            }
+        )
+
+    write_json(
+        RUNS_DIR / f"{parent_run_id}_results.json",
+        {
+            "run_id": parent_run_id,
+            "benchmark_name": "model_comparison",
+            "models": models,
+            "child_run_ids": [result["run_id"] for result in child_results],
+            "comparison": comparison_rows,
+        },
+    )
+    return {
+        "run_id": parent_run_id,
+        "models": models,
+        "child_results": child_results,
+        "comparison": comparison_rows,
+    }
+
+
 def run_repeated_benchmark(
     *,
     documents: list[dict[str, Any]],
     settings: Settings,
     review_scope: str,
     repeats: int = 3,
+    model_override: str | None = None,
 ) -> dict[str, Any]:
+    effective_settings = replace(settings, parasail_model=model_override) if model_override else settings
     parent_run_id = make_run_id("repeated_run_consistency")
     started_at = time.perf_counter()
     all_records: list[dict[str, Any]] = []
@@ -163,7 +230,7 @@ def run_repeated_benchmark(
     for repeat_index in range(repeats):
         result = run_screening(
             documents=documents,
-            settings=settings,
+            settings=effective_settings,
             review_scope=review_scope,
             benchmark_name="repeated_run_consistency_child",
             notes=f"repeat {repeat_index + 1} of {repeats}",
@@ -178,7 +245,7 @@ def run_repeated_benchmark(
     summary = summarize_records(
         benchmark_name="repeated_run_consistency",
         run_id=parent_run_id,
-        model=settings.parasail_model,
+        model=effective_settings.parasail_model,
         started_at=started_at,
         records=all_records,
         document_count=len(documents),

@@ -9,11 +9,12 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from screener.benchmark import run_repeated_benchmark, run_screening
+from screener.benchmark import run_model_comparison, run_repeated_benchmark, run_screening
 from screener.chunking import chunk_text
 from screener.config import load_settings
+from screener.parasail import ParasailClient
 from screener.parsing import extract_text
-from screener.storage import RUNS_DIR, ensure_data_dirs, save_upload, safe_filename, write_json
+from screener.storage import RUNS_DIR, ensure_data_dirs, save_upload, safe_filename, utc_now_iso, write_json
 
 
 st.set_page_config(page_title="Parasail Document Screener", layout="wide")
@@ -144,17 +145,97 @@ def interpret_summary(summary: dict[str, Any]) -> list[str]:
     elif changed is True:
         interpretations.append("Repeated runs changed at least one document label.")
 
+    rpm = float(summary.get("requests_per_minute") or 0)
+    if rpm:
+        interpretations.append(f"Observed throughput was {rpm} requests per minute for this run.")
+
     return interpretations
 
 
-def show_config_summary(settings: Any) -> None:
+def show_config_summary(settings: Any, selected_model: str | None = None) -> None:
     st.markdown("This configuration controls the Parasail serverless calls and chunking behavior for this run.")
     cols = st.columns(5)
     cols[0].metric("Base URL", settings.parasail_base_url)
-    cols[1].metric("Model", settings.parasail_model or "not set")
+    cols[1].metric("Model", selected_model or settings.parasail_model or "not set")
     cols[2].metric("Chunk size", settings.max_chars_per_chunk)
     cols[3].metric("Overlap", settings.chunk_overlap_chars)
     cols[4].metric("Max retries", settings.max_retries)
+
+
+def discover_models(settings: Any) -> list[dict[str, Any]]:
+    models = ParasailClient(settings).list_models()
+    snapshot = {
+        "snapshot_timestamp": utc_now_iso(),
+        "base_url": settings.parasail_base_url,
+        "model_count": len(models),
+        "models": models,
+    }
+    safe_timestamp = snapshot["snapshot_timestamp"].replace(":", "").replace("+", "Z")
+    write_json(RUNS_DIR / f"model_catalog_{safe_timestamp}.json", snapshot)
+    return models
+
+
+def load_model_catalog_snapshots() -> list[dict[str, Any]]:
+    snapshots: list[dict[str, Any]] = []
+    for path in sorted(RUNS_DIR.glob("model_catalog_*.json"), reverse=True):
+        try:
+            with path.open("r", encoding="utf-8") as handle:
+                payload = json.load(handle)
+            payload["snapshot_path"] = str(path)
+            snapshots.append(payload)
+        except (json.JSONDecodeError, OSError):
+            continue
+    return snapshots
+
+
+def model_ids_from_session(settings: Any) -> list[str]:
+    ids = [model.get("id") for model in st.session_state.get("parasail_models", []) if model.get("id")]
+    if settings.parasail_model and settings.parasail_model not in ids:
+        ids.insert(0, settings.parasail_model)
+    return ids
+
+
+def show_model_selector(settings: Any) -> tuple[str, list[str]]:
+    st.subheader("Model coverage")
+    st.markdown(
+        "Use Parasail's `/models` endpoint to inspect available serverless models, save a timestamped catalog snapshot, "
+        "and choose which model powers this run."
+    )
+    left, right = st.columns([1, 2])
+    if left.button("Refresh Parasail models", disabled=not settings.api_key_configured):
+        try:
+            st.session_state["parasail_models"] = discover_models(settings)
+            st.success(f"Loaded {len(st.session_state['parasail_models'])} models and saved a catalog snapshot.")
+        except Exception as exc:
+            st.error(f"Could not load Parasail models: {exc}")
+
+    model_ids = model_ids_from_session(settings)
+    if model_ids:
+        selected_model = right.selectbox(
+            "Model for screening runs",
+            model_ids,
+            index=model_ids.index(settings.parasail_model) if settings.parasail_model in model_ids else 0,
+        )
+    else:
+        selected_model = right.text_input("Model for screening runs", value=settings.parasail_model)
+
+    freeform_model = st.text_input(
+        "Optional model override",
+        value="",
+        help="Use this for a model id that is not present in the loaded catalog.",
+    ).strip()
+    if freeform_model:
+        selected_model = freeform_model
+        if selected_model not in model_ids:
+            model_ids = [selected_model] + model_ids
+
+    with st.expander("Available model catalog"):
+        if st.session_state.get("parasail_models"):
+            st.dataframe(pd.DataFrame(st.session_state["parasail_models"]), use_container_width=True, hide_index=True)
+        else:
+            st.info("Refresh models to populate this table. The app can still run with the configured `.env` model.")
+
+    return selected_model, model_ids
 
 
 def show_prepared_documents(documents: list[dict[str, Any]]) -> None:
@@ -257,6 +338,10 @@ def show_benchmark_summary(result: dict[str, Any]) -> None:
     cols[2].metric("Failures", summary["failure_count"])
     cols[3].metric("Retries", summary["retry_total"])
 
+    cols = st.columns(2)
+    cols[0].metric("Requests/min", summary.get("requests_per_minute", 0))
+    cols[1].metric("Chunks/min", summary.get("chunks_per_minute", 0))
+
     for line in interpret_summary(summary):
         st.info(line)
 
@@ -315,6 +400,34 @@ def show_repeated_result(result: dict[str, Any]) -> None:
         st.json(result, expanded=False)
 
 
+def show_model_comparison_result(result: dict[str, Any]) -> None:
+    st.success(f"Completed model comparison {result['run_id']}")
+    st.header("Model comparison")
+    st.markdown(
+        "This compares multiple Parasail serverless models on the same documents, review scope, chunking strategy, and prompt. "
+        "Use it to evaluate model availability, latency, reliability, and whether labels change across models."
+    )
+    rows = []
+    for row in result["comparison"]:
+        labels = row["document_labels"]
+        rows.append(
+            {
+                "model": row["model"],
+                "document_labels": "; ".join(f"{name}: {label}" for name, label in labels.items()),
+                "total_runtime_seconds": row["total_runtime_seconds"],
+                "average_latency_ms": row["average_latency_ms"],
+                "p50_latency_ms": row["p50_latency_ms"],
+                "p95_latency_ms": row["p95_latency_ms"],
+                "failure_rate": row["failure_rate"],
+                "retry_total": row["retry_total"],
+                "run_id": row["run_id"],
+            }
+        )
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    with st.expander("Debug: complete model-comparison payload"):
+        st.json(result, expanded=False)
+
+
 def load_saved_summaries() -> list[dict[str, Any]]:
     summaries: list[dict[str, Any]] = []
     for path in sorted(RUNS_DIR.glob("*_summary.json")):
@@ -354,6 +467,8 @@ def show_benchmark_history() -> None:
         "p50_latency_ms",
         "p95_latency_ms",
         "max_latency_ms",
+        "requests_per_minute",
+        "chunks_per_minute",
         "failure_rate",
         "retry_total",
         "labels_changed_across_runs",
@@ -374,6 +489,10 @@ def show_benchmark_history() -> None:
         filtered = filtered[filtered["model"] == selected_model]
 
     st.subheader("Saved runs")
+    if filtered.empty:
+        st.info("No saved runs match the selected filters.")
+        return
+
     st.dataframe(filtered[available_columns], use_container_width=True, hide_index=True)
 
     chart_df = filtered.copy()
@@ -391,6 +510,33 @@ def show_benchmark_history() -> None:
     st.subheader("Failure rate by run")
     st.markdown("Failures should generally be zero for small sequential tests. Non-zero runs deserve log inspection.")
     st.bar_chart(chart_df[["failure_rate"]])
+
+    st.subheader("Throughput by run")
+    st.markdown("Requests per minute helps compare model and workload throughput across saved runs.")
+    throughput_columns = [column for column in ["requests_per_minute", "chunks_per_minute"] if column in chart_df.columns]
+    if throughput_columns:
+        st.bar_chart(chart_df[throughput_columns])
+    else:
+        st.info("Throughput metrics will appear after running with the updated app.")
+
+    st.subheader("Model catalog snapshots")
+    st.markdown("These snapshots provide evidence of Parasail model availability at the time of testing.")
+    snapshots = load_model_catalog_snapshots()
+    if snapshots:
+        snapshot_rows = [
+            {
+                "snapshot_timestamp": item.get("snapshot_timestamp"),
+                "base_url": item.get("base_url"),
+                "model_count": item.get("model_count"),
+                "snapshot_path": item.get("snapshot_path"),
+            }
+            for item in snapshots
+        ]
+        st.dataframe(pd.DataFrame(snapshot_rows), use_container_width=True, hide_index=True)
+        with st.expander("Latest model catalog"):
+            st.dataframe(pd.DataFrame(snapshots[0].get("models", [])), use_container_width=True, hide_index=True)
+    else:
+        st.info("No model catalog snapshots saved yet. Use Refresh Parasail models in the Screening Workflow.")
 
     with st.expander("Saved artifact paths"):
         paths = filtered[["run_id", "summary_path"]].copy()
@@ -422,14 +568,15 @@ def show_workflow() -> None:
         placeholder="Example: Identify documents relevant to vendor security risk, privacy obligations, or SOC 2 compliance.",
         height=110,
     )
-    show_config_summary(settings)
+    selected_model, available_model_ids = show_model_selector(settings)
+    show_config_summary(settings, selected_model)
     st.markdown(
         "Next, the app will extract text, split it into chunks, send each chunk to Parasail with the relevance prompt, "
         "and aggregate the chunk labels into one document-level result."
     )
 
-    if not settings.api_key_configured or not settings.model_configured:
-        st.warning("Configure `PARASAIL_API_KEY` and `PARASAIL_MODEL` in `.env` before running inference.")
+    if not settings.api_key_configured or not selected_model:
+        st.warning("Configure `PARASAIL_API_KEY` and choose a model before running inference.")
 
     documents: list[dict[str, Any]] = []
     if uploaded_files:
@@ -447,14 +594,24 @@ def show_workflow() -> None:
         "Run one pass for a quick product evaluation, or run the repeated benchmark to test consistency. "
         "The first run should usually be a single pass on one small document."
     )
-    can_run = bool(documents) and bool(review_scope.strip()) and settings.api_key_configured and settings.model_configured
+    can_run = bool(documents) and bool(review_scope.strip()) and settings.api_key_configured and bool(selected_model)
     if documents and not review_scope.strip():
         st.warning("Enter a review scope before running. The model needs a clear screening question.")
 
-    left, middle, right = st.columns(3)
+    left, middle, right, compare_col = st.columns(4)
     single = left.button("Run screening", type="primary", disabled=not can_run)
     repeated = middle.button("Run repeated benchmark x3", disabled=not can_run)
     long_doc = right.button("Run long-document stress", disabled=not can_run)
+    comparison_models = st.multiselect(
+        "Models for comparison",
+        available_model_ids,
+        default=[selected_model] if selected_model in available_model_ids else [],
+        help="Pick 2-3 models for a small same-document comparison. Keep this small to control cost.",
+    )
+    compare_models = compare_col.button(
+        "Compare models",
+        disabled=not can_run or len(comparison_models) < 2 or len(comparison_models) > 3,
+    )
 
     if single:
         status = st.status("Screening documents with Parasail serverless...", expanded=True)
@@ -465,7 +622,8 @@ def show_workflow() -> None:
             settings=settings,
             review_scope=review_scope,
             benchmark_name="single_document_latency" if len(documents) == 1 else "small_corpus_throughput",
-            notes="Sequential serverless run from Streamlit UI",
+            notes=f"Sequential serverless run from Streamlit UI using {selected_model}",
+            model_override=selected_model,
         )
         status.update(label="Screening complete", state="complete", expanded=False)
         show_screening_result(result, documents)
@@ -478,6 +636,7 @@ def show_workflow() -> None:
             settings=settings,
             review_scope=review_scope,
             repeats=3,
+            model_override=selected_model,
         )
         status.update(label="Repeated benchmark complete", state="complete", expanded=False)
         show_repeated_result(result)
@@ -490,10 +649,23 @@ def show_workflow() -> None:
             settings=settings,
             review_scope=review_scope,
             benchmark_name="long_document_stress",
-            notes="Use with a document producing 20 or more chunks.",
+            notes=f"Use with a document producing 20 or more chunks. Model: {selected_model}",
+            model_override=selected_model,
         )
         status.update(label="Stress run complete", state="complete", expanded=False)
         show_screening_result(result, documents)
+
+    if compare_models:
+        status = st.status("Comparing Parasail serverless models...", expanded=True)
+        status.write("Each selected model will screen the same documents sequentially.")
+        result = run_model_comparison(
+            documents=documents,
+            settings=settings,
+            review_scope=review_scope,
+            models=comparison_models,
+        )
+        status.update(label="Model comparison complete", state="complete", expanded=False)
+        show_model_comparison_result(result)
 
 
 def main() -> None:

@@ -1,141 +1,158 @@
-# Parasail Document Screener MVP Plan
+# Parasail Document Screener Evaluation Plan
 
-## Goal
+## Objective
 
-Build the smallest local evaluation harness that can upload PDF/TXT files, extract and chunk text, send chunk-level relevance prompts to Parasail serverless, store raw outputs and timing metadata, show simple document-level results, and produce numerical benchmark data.
+Evolve the current Streamlit MVP into a lightweight Parasail evaluation harness that covers the major Parasail product areas through small, testable workflows. The app should remain local, file-backed, and focused on hands-on evidence collection rather than becoming a production platform.
 
-## Core MVP Checklist
+## Current Architecture
 
-- [x] Create a local Streamlit app runnable with `streamlit run app.py`.
-- [x] Load Parasail configuration from `.env`.
-- [x] Support `PARASAIL_API_KEY`.
-- [x] Support `PARASAIL_BASE_URL`, defaulting to `https://api.parasail.io/v1`.
-- [x] Support `PARASAIL_MODEL`.
-- [x] Redact the API key in the UI.
-- [x] Upload one or more PDF/TXT files.
-- [x] Save uploaded files under `data/uploads/`.
-- [x] Extract plain text from TXT files.
-- [x] Extract plain text from PDF files with PyMuPDF.
-- [x] Show extracted text preview.
-- [x] Chunk extracted text deterministically.
-- [x] Configure chunk size with `MAX_CHARS_PER_CHUNK`.
-- [x] Configure overlap with `CHUNK_OVERLAP_CHARS`.
-- [x] Store chunk metadata: index, character offsets, text, and character count.
-- [x] Implement one built-in relevance-screening prompt.
-- [x] Allow the user to provide a review scope.
-- [x] Call Parasail serverless through OpenAI-compatible chat completions.
-- [x] Process chunk requests synchronously/sequentially.
-- [x] Support a small retry count with `MAX_RETRIES`.
-- [x] Parse model output into `RELEVANT`, `NOT_RELEVANT`, or `UNCERTAIN`.
-- [x] Aggregate chunk labels into one document-level relevance result.
-- [x] Show a document results table.
-- [x] Show per-chunk request logs in the UI.
-- [x] Save extracted/chunk metadata under `data/runs/`.
-- [x] Save one JSONL record per Parasail request.
-- [x] Save one summary JSON per run.
-- [x] Save one results JSON per run.
+```text
+Streamlit UI (app.py)
+  - Screening Workflow
+  - Benchmark History
+  - Model discovery / comparison controls
 
-## Required Logging Checklist
+Local services (screener/)
+  - config.py: env-based Parasail and chunking settings
+  - parsing.py: PDF/TXT text extraction
+  - chunking.py: deterministic chunk generation
+  - parasail.py: OpenAI-compatible Parasail client
+  - benchmark.py: screening, repeated-run, and model-comparison orchestration
+  - storage.py: local JSON/JSONL artifact helpers
 
-For every Parasail request:
+Local artifacts (data/)
+  - uploads/: original uploaded files
+  - runs/: extracted chunk metadata, request logs, summaries, results, model catalog snapshots
 
-- [x] `run_id`
-- [x] `document_id`
-- [x] `filename`
-- [x] `chunk_index`
-- [x] `prompt_name`
-- [x] `model`
-- [x] `start_timestamp`
-- [x] `end_timestamp`
-- [x] `latency_ms`
-- [x] `success_boolean`
-- [x] `error_type`
-- [x] `error_message`
-- [x] `retry_count`
-- [x] `response_text`
-- [x] `raw_response_path`
-- [x] `chunk_char_count`
-- [x] `output_label`
+External dependency
+  - Parasail serverless API at https://api.parasail.io/v1
+```
 
-For every benchmark/run summary:
+## Product Coverage Strategy
 
-- [x] `benchmark_name`
-- [x] `run_timestamp`
-- [x] `model`
-- [x] `document_count`
-- [x] `total_chunk_count`
-- [x] `total_runtime_seconds`
-- [x] `request_count`
-- [x] `success_count`
-- [x] `failure_count`
-- [x] `failure_rate`
-- [x] `average_latency_ms`
-- [x] `p50_latency_ms`
-- [x] `p95_latency_ms`
-- [x] `max_latency_ms`
-- [x] `retry_total`
-- [x] `labels_changed_across_runs`
-- [x] `notes`
+| Parasail feature | Coverage status | Smallest meaningful workflow | Phase |
+|---|---:|---|---:|
+| Serverless endpoints | Directly covered | Chunk-level relevance screening via chat completions | Phase 1 |
+| OpenAI-compatible API | Directly covered | Store rendered OpenAI-style request bodies and raw responses | Phase 1 |
+| Broad model support | In progress | `/models` lookup, catalog snapshots, model selection, model comparison | Phase 2 |
+| Rate-limit tiers / usage controls | Partially covered | Sequential and later low-concurrency runs with rate-limit/error tracking | Phase 2 |
+| Cost-focused deployment | Partially covered | Throughput/latency metrics now; pricing estimates later | Phase 2/4 |
+| Batch processing | Not yet covered | Export/submit JSONL batch jobs and ingest results | Phase 3 |
+| Dedicated endpoints | Not yet covered | Optional dedicated config path running same workflow | Phase 3 |
+| Custom/private models | Not yet covered | Free-form model ID first; direct test only with account access | Phase 4 |
+| Prompt caching discounts | Not yet covered | Batch repeated-prefix experiment if cached token data is visible | Phase 4 |
+| Autoscaling / hardware matching | Indirect only | Documented assessment plus dedicated benchmark observations | Phase 4 |
+| Zero-day model availability | In progress | Timestamped model catalog snapshots | Phase 2 |
+| No long-term contracts / self-service | Indirect only | Setup-friction notes and writeup evidence | Phase 1/4 |
 
-## Benchmark Checklist
+## Phase 1: Stabilize Serverless MVP
 
-- [x] Single-pass benchmark for one document or a small corpus.
-- [x] Repeated-run consistency benchmark with 3 sequential runs.
-- [x] Long-document stress benchmark button.
-- [x] Capture latency statistics.
-- [x] Capture success/failure counts.
-- [x] Capture retry totals.
-- [x] Capture whether labels changed across repeated runs.
-- [ ] Manual setup-friction note workflow.
-- [ ] Requests-per-minute metric in summary.
+Goal: Make the existing serverless document-screening flow reliable, interpretable, and evidence-producing.
 
-## Minimal Project Structure Checklist
+- [x] Local Streamlit app runnable with `streamlit run app.py`.
+- [x] PDF/TXT upload.
+- [x] Local text extraction.
+- [x] Deterministic chunking.
+- [x] Review scope input.
+- [x] Parasail serverless chat-completions calls.
+- [x] Relevance label parsing: `RELEVANT`, `NOT_RELEVANT`, `UNCERTAIN`.
+- [x] Document-level aggregation.
+- [x] Sequential screening run.
+- [x] Repeated-run consistency benchmark.
+- [x] Long-document stress run.
+- [x] Benchmark History view.
+- [x] Raw request/response debug visibility.
+- [x] Local JSONL request logs.
+- [x] Local summary/result JSON artifacts.
+- [x] Human-readable result-first UI.
+- [x] Store rendered OpenAI-style request body in logs.
+- [x] Capture latency, failures, retries, and labels.
+- [x] Capture `requests_per_minute` and `chunks_per_minute` in new run summaries.
+- [ ] Add setup-friction notes field to saved run summaries.
+- [ ] Verify end-to-end uploaded-document run with a real user document.
 
-- [x] `app.py`
-- [x] `requirements.txt`
-- [x] `.env.example`
-- [x] `README.md`
-- [x] `screener/config.py`
-- [x] `screener/parsing.py`
-- [x] `screener/chunking.py`
-- [x] `screener/parasail.py`
-- [x] `screener/storage.py`
-- [x] `screener/benchmark.py`
-- [x] `data/uploads/`
-- [x] `data/runs/`
-- [x] Minimal chunking tests.
+## Phase 2: Model Coverage And Controlled Comparisons
 
-## Verification Checklist
+Goal: Test Parasail's model catalog and compare serverless models without changing the core workflow.
 
-- [x] `python -m compileall app.py screener tests` passes.
-- [x] `pytest -q` passes.
-- [x] Parasail `/v1/models` works with the configured API key.
-- [x] Live Parasail smoke request works after billing setup.
-- [x] Local Streamlit server starts.
-- [ ] End-to-end uploaded-document run verified with a real user document.
+- [x] Add Parasail `/models` lookup through the existing API key/base URL.
+- [x] Save timestamped model catalog snapshots under `data/runs/`.
+- [x] Show available models in the UI.
+- [x] Allow model selection per screening run.
+- [x] Allow free-form model override for models not in the catalog.
+- [x] Add model comparison workflow for 2-3 selected serverless models.
+- [x] Save each model comparison child run as normal run evidence.
+- [x] Show comparison table with labels, latency, failures, retries, and run IDs.
+- [ ] Add explicit rate-limit error classification.
+- [ ] Add conservative low-concurrency benchmark option.
+- [ ] Add optional manual pricing table for rough cost estimates.
+- [ ] Add model catalog history chart/table beyond latest snapshot.
 
-## Nice-To-Have Only If Time Remains
+## Phase 3: Batch And Dedicated Evaluation Paths
 
-- [ ] Structured extraction prompt.
-- [ ] `/models` lookup button in the UI.
-- [ ] Tiny concurrency option, capped and off by default.
-- [ ] Batch JSONL export only, without submission.
-- [ ] Download benchmark CSV.
-- [ ] Better PDF page metadata.
-- [ ] More polished tables.
-- [ ] Retry failed chunks button.
-- [ ] Add `requests_per_minute` or `chunks_per_minute` to benchmark summaries.
-- [ ] Add setup-friction notes field to the UI.
+Goal: Cover the next major Parasail modes without rewriting the app into a platform.
 
-## Explicitly Deferred
+- [ ] Add batch JSONL export from existing rendered chunk prompts.
+- [ ] Use stable `custom_id` values mapping run/document/chunk/task/model.
+- [ ] Store generated batch input files under `data/runs/`.
+- [ ] Add batch submission only after export is verified.
+- [ ] Poll batch status and save provider metadata.
+- [ ] Ingest batch output JSONL.
+- [ ] Normalize batch results into the same document/chunk result shape as serverless.
+- [ ] Add serverless-vs-batch comparison view.
+- [ ] Add dedicated endpoint config fields.
+- [ ] Allow running the existing screening workflow against a dedicated endpoint/model.
+- [ ] Add serverless-vs-dedicated comparison view.
+- [ ] Keep dedicated deployment/provisioning management out of scope.
 
-- [ ] Parasail batch submission.
-- [ ] Parasail dedicated mode.
-- [ ] Database storage.
-- [ ] Background workers.
-- [ ] React/FastAPI split.
-- [ ] Prompt editor.
-- [ ] Multi-model comparison UI.
-- [ ] Rich dashboard.
-- [ ] Authentication.
-- [ ] Deployment setup.
+## Phase 4: Advanced Coverage And Reporting
+
+Goal: Turn saved evidence into a product-evaluation report and cover account-dependent features honestly.
+
+- [ ] Add evaluation report page.
+- [ ] Include feature coverage matrix: directly tested, indirectly assessed, not tested.
+- [ ] Add markdown or JSON report export.
+- [ ] Add setup-friction and self-service notes to the report.
+- [ ] Add pricing/cost comparison summary if reliable pricing inputs are available.
+- [ ] Add private/custom model test workflow only if account access exists.
+- [ ] Document private/custom model test procedure if direct access is unavailable.
+- [ ] Add prompt caching experiment only if batch usage exposes cached-token metrics.
+- [ ] Document autoscaling/hardware matching assessment instead of pretending to directly test internals.
+- [ ] Document zero-day/fast model availability using model catalog snapshots and docs notes.
+
+## Directly Testable Vs Indirectly Assessable
+
+### Directly testable in this app
+
+- [x] Serverless endpoint inference.
+- [x] OpenAI-compatible chat-completions request flow.
+- [x] Chunk-level document inference.
+- [x] Repeated-run consistency.
+- [x] Broad serverless model availability through `/models`.
+- [x] Model-to-model comparison on the same documents.
+- [ ] Batch processing.
+- [ ] Dedicated endpoint inference.
+- [ ] Rate-limit behavior under controlled low concurrency.
+
+### Indirectly assessable or account-dependent
+
+- [ ] Custom/private models, unless a private model is available to this account.
+- [ ] Prompt caching discounts, unless cached-token usage or billing evidence is visible.
+- [ ] Autoscaling and hardware matching, because Parasail internals are not directly observable from this app.
+- [ ] No long-term contracts/self-service, assessed through setup experience and billing/docs notes.
+- [ ] Zero-day model availability, assessed through catalog snapshots over time.
+
+## Architecture Rules
+
+- Keep Streamlit as the only UI/runtime surface.
+- Keep local JSON/JSONL file storage; do not add a database yet.
+- Keep all Parasail-specific API work inside `screener/parasail.py`.
+- Keep orchestration and benchmark logic inside `screener/benchmark.py`.
+- Preserve raw request/response logs for every external API call.
+- Add new Parasail modes by normalizing back into the existing result shape.
+- Prefer small evaluation workflows over production abstractions.
+- Do not add auth, deployment, background workers, or a React/FastAPI split unless the project scope changes.
+
+## Recommended Next Step
+
+Finish and verify Phase 2 model coverage: run `/models` lookup, select 2-3 serverless models, run the same document set through model comparison, and confirm the saved summaries plus Benchmark History provide clear evidence for model availability, output differences, latency, failures, and retries.

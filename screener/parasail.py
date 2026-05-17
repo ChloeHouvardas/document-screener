@@ -76,6 +76,16 @@ class ParasailClient:
             timeout=settings.request_timeout_seconds,
         )
 
+    def list_models(self) -> list[dict[str, Any]]:
+        response = self.client.models.list()
+        models: list[dict[str, Any]] = []
+        for model in response.data:
+            if hasattr(model, "model_dump"):
+                models.append(model.model_dump())
+            else:
+                models.append({"id": getattr(model, "id", str(model))})
+        return sorted(models, key=lambda item: item.get("id", ""))
+
     def screen_relevance(
         self,
         context: ParasailRequestContext,
