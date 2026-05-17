@@ -11,6 +11,7 @@ Streamlit UI (app.py)
   - Screening Workflow
   - Benchmark History
   - Model discovery / comparison controls
+  - Feature Test Cases
 
 Local services (screener/)
   - config.py: env-based Parasail and chunking settings
@@ -19,6 +20,7 @@ Local services (screener/)
   - parasail.py: OpenAI-compatible Parasail client
   - benchmark.py: screening, repeated-run, and model-comparison orchestration
   - storage.py: local JSON/JSONL artifact helpers
+  - test_cases.py: structured Parasail feature quality test catalog
 
 Local artifacts (data/)
   - uploads/: original uploaded files
@@ -44,6 +46,25 @@ External dependency
 | Autoscaling / hardware matching | Indirect only | Documented assessment plus dedicated benchmark observations | Phase 4 |
 | Zero-day model availability | In progress | Timestamped model catalog snapshots | Phase 2 |
 | No long-term contracts / self-service | Indirect only | Setup-friction notes and writeup evidence | Phase 1/4 |
+
+## Feature Quality Test Coverage
+
+Goal: Maintain a concrete test-case catalog that maps Parasail product claims to direct tests, app-assisted tests, future tests, conditional tests, and manual assessments.
+
+- [x] Add structured feature test case catalog in `screener/test_cases.py`.
+- [x] Cover all requested Parasail feature areas in the test catalog.
+- [x] Add `Feature Test Cases` page to the Streamlit app.
+- [x] Show coverage summary by feature and status.
+- [x] Show filterable test case matrix.
+- [x] Show detailed procedures with workload, steps, evidence, metrics, good signals, and bad signals.
+- [x] Add `TEST_CASES.md` with the test suite overview and execution order.
+- [x] Add `TEST_RESULTS.md` summarizing the latest automated test run.
+- [x] Add automated tests validating test case IDs, coverage areas, evidence requirements, and quality signals.
+- [x] Run automated tests: `pytest -q` passes with 5 tests.
+- [x] Run compile check: `python -m compileall app.py screener tests` passes.
+- [ ] Run live TC-01 through TC-07 workflows and attach resulting artifact paths to `TEST_RESULTS.md`.
+- [ ] Add manual notes for TC-16, TC-18, and TC-19.
+- [ ] Add result status fields per test case if the app needs interactive tracking later.
 
 ## Phase 1: Stabilize Serverless MVP
 
@@ -110,7 +131,7 @@ Goal: Cover the next major Parasail modes without rewriting the app into a platf
 Goal: Turn saved evidence into a product-evaluation report and cover account-dependent features honestly.
 
 - [ ] Add evaluation report page.
-- [ ] Include feature coverage matrix: directly tested, indirectly assessed, not tested.
+- [x] Include feature coverage matrix: directly tested, indirectly assessed, not tested.
 - [ ] Add markdown or JSON report export.
 - [ ] Add setup-friction and self-service notes to the report.
 - [ ] Add pricing/cost comparison summary if reliable pricing inputs are available.
@@ -130,6 +151,7 @@ Goal: Turn saved evidence into a product-evaluation report and cover account-dep
 - [x] Repeated-run consistency.
 - [x] Broad serverless model availability through `/models`.
 - [x] Model-to-model comparison on the same documents.
+- [x] Feature quality test-case catalog and UI checklist.
 - [ ] Batch processing.
 - [ ] Dedicated endpoint inference.
 - [ ] Rate-limit behavior under controlled low concurrency.
@@ -155,4 +177,4 @@ Goal: Turn saved evidence into a product-evaluation report and cover account-dep
 
 ## Recommended Next Step
 
-Finish and verify Phase 2 model coverage: run `/models` lookup, select 2-3 serverless models, run the same document set through model comparison, and confirm the saved summaries plus Benchmark History provide clear evidence for model availability, output differences, latency, failures, and retries.
+Run the live available test cases TC-01 through TC-07 against a small document set, then update `TEST_RESULTS.md` with the resulting run IDs and artifact paths. This turns the new catalog from a checklist into concrete Parasail evaluation evidence.

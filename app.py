@@ -15,6 +15,7 @@ from screener.config import load_settings
 from screener.parasail import ParasailClient
 from screener.parsing import extract_text
 from screener.storage import RUNS_DIR, ensure_data_dirs, save_upload, safe_filename, utc_now_iso, write_json
+from screener.test_cases import FEATURE_TEST_CASES, coverage_summary_rows, test_case_rows
 
 
 st.set_page_config(page_title="Parasail Document Screener", layout="wide")
@@ -545,6 +546,64 @@ def show_benchmark_history() -> None:
         st.dataframe(paths, use_container_width=True, hide_index=True)
 
 
+def show_feature_test_cases() -> None:
+    st.title("Feature Test Cases")
+    st.caption("Quality checks for evaluating Parasail product features through this document-screening harness.")
+    st.markdown(
+        "This page distinguishes direct app tests from app-assisted, future, conditional, and indirect assessments. "
+        "Use it as the checklist for deciding which Parasail capabilities have real evidence behind them."
+    )
+
+    st.subheader("Coverage summary")
+    st.dataframe(pd.DataFrame(coverage_summary_rows()), use_container_width=True, hide_index=True)
+
+    rows = pd.DataFrame(test_case_rows())
+    filters = st.columns(3)
+    feature_options = ["All"] + sorted(rows["feature"].unique().tolist())
+    coverage_options = ["All"] + sorted(rows["coverage_type"].unique().tolist())
+    status_options = ["All"] + sorted(rows["current_status"].unique().tolist())
+    selected_feature = filters[0].selectbox("Feature", feature_options)
+    selected_coverage = filters[1].selectbox("Coverage", coverage_options)
+    selected_status = filters[2].selectbox("Status", status_options)
+
+    filtered = rows.copy()
+    if selected_feature != "All":
+        filtered = filtered[filtered["feature"] == selected_feature]
+    if selected_coverage != "All":
+        filtered = filtered[filtered["coverage_type"] == selected_coverage]
+    if selected_status != "All":
+        filtered = filtered[filtered["current_status"] == selected_status]
+
+    st.subheader("Test case matrix")
+    st.dataframe(filtered, use_container_width=True, hide_index=True)
+
+    st.subheader("Detailed procedures")
+    for case in FEATURE_TEST_CASES:
+        if selected_feature != "All" and case.feature != selected_feature:
+            continue
+        if selected_coverage != "All" and case.coverage_type != selected_coverage:
+            continue
+        if selected_status != "All" and case.current_status != selected_status:
+            continue
+        with st.expander(f"{case.test_id}: {case.title}"):
+            st.markdown(f"**Feature:** {case.feature}")
+            st.markdown(f"**Coverage:** {case.coverage_type}")
+            st.markdown(f"**Status:** {case.current_status}")
+            st.markdown(f"**Goal:** {case.goal}")
+            st.markdown(f"**Workload:** {case.workload}")
+            st.markdown("**Steps:**")
+            for step in case.steps:
+                st.markdown(f"- {step}")
+            st.markdown("**Evidence to collect:**")
+            for item in case.evidence:
+                st.markdown(f"- `{item}`")
+            st.markdown("**Metrics:**")
+            st.markdown(", ".join(f"`{metric}`" for metric in case.metrics))
+            st.markdown(f"**Good signal:** {case.good_signal}")
+            st.markdown(f"**Bad signal:** {case.bad_signal}")
+            st.markdown(f"**Implementation note:** {case.implementation_note}")
+
+
 def show_workflow() -> None:
     ensure_data_dirs()
     settings = load_settings()
@@ -670,9 +729,11 @@ def show_workflow() -> None:
 
 def main() -> None:
     ensure_data_dirs()
-    page = st.sidebar.radio("View", ["Screening Workflow", "Benchmark History"])
+    page = st.sidebar.radio("View", ["Screening Workflow", "Benchmark History", "Feature Test Cases"])
     if page == "Benchmark History":
         show_benchmark_history()
+    elif page == "Feature Test Cases":
+        show_feature_test_cases()
     else:
         show_workflow()
 
