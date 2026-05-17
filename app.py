@@ -547,11 +547,11 @@ def show_benchmark_history() -> None:
 
 
 def show_feature_test_cases() -> None:
-    st.title("Feature Test Cases")
-    st.caption("Quality checks for evaluating Parasail product features through this document-screening harness.")
+    st.title("Technical Evaluation Test Cases")
+    st.caption("Performance, scalability, reliability, and operational clarity checks for the Parasail evaluation harness.")
     st.markdown(
-        "This page distinguishes direct app tests from app-assisted, future, conditional, and indirect assessments. "
-        "Use it as the checklist for deciding which Parasail capabilities have real evidence behind them."
+        "This page organizes tests around the technical evaluation section of the report. "
+        "It distinguishes direct app tests from app-assisted, manual, and future assessments."
     )
 
     st.subheader("Coverage summary")
@@ -559,16 +559,16 @@ def show_feature_test_cases() -> None:
 
     rows = pd.DataFrame(test_case_rows())
     filters = st.columns(3)
-    feature_options = ["All"] + sorted(rows["feature"].unique().tolist())
+    category_options = ["All"] + sorted(rows["category"].unique().tolist())
     coverage_options = ["All"] + sorted(rows["coverage_type"].unique().tolist())
     status_options = ["All"] + sorted(rows["current_status"].unique().tolist())
-    selected_feature = filters[0].selectbox("Feature", feature_options)
+    selected_category = filters[0].selectbox("Category", category_options)
     selected_coverage = filters[1].selectbox("Coverage", coverage_options)
     selected_status = filters[2].selectbox("Status", status_options)
 
     filtered = rows.copy()
-    if selected_feature != "All":
-        filtered = filtered[filtered["feature"] == selected_feature]
+    if selected_category != "All":
+        filtered = filtered[filtered["category"] == selected_category]
     if selected_coverage != "All":
         filtered = filtered[filtered["coverage_type"] == selected_coverage]
     if selected_status != "All":
@@ -579,29 +579,29 @@ def show_feature_test_cases() -> None:
 
     st.subheader("Detailed procedures")
     for case in FEATURE_TEST_CASES:
-        if selected_feature != "All" and case.feature != selected_feature:
+        if selected_category != "All" and case.category != selected_category:
             continue
         if selected_coverage != "All" and case.coverage_type != selected_coverage:
             continue
         if selected_status != "All" and case.current_status != selected_status:
             continue
         with st.expander(f"{case.test_id}: {case.title}"):
-            st.markdown(f"**Feature:** {case.feature}")
+            st.markdown(f"**Category:** {case.category}")
             st.markdown(f"**Coverage:** {case.coverage_type}")
             st.markdown(f"**Status:** {case.current_status}")
-            st.markdown(f"**Goal:** {case.goal}")
-            st.markdown(f"**Workload:** {case.workload}")
+            st.markdown(f"**Condition:** {case.condition}")
+            st.markdown(f"**Scenario / workload:** {case.scenario}")
             st.markdown("**Steps:**")
             for step in case.steps:
                 st.markdown(f"- {step}")
             st.markdown("**Evidence to collect:**")
             for item in case.evidence:
                 st.markdown(f"- `{item}`")
-            st.markdown("**Metrics:**")
-            st.markdown(", ".join(f"`{metric}`" for metric in case.metrics))
-            st.markdown(f"**Good signal:** {case.good_signal}")
-            st.markdown(f"**Bad signal:** {case.bad_signal}")
-            st.markdown(f"**Implementation note:** {case.implementation_note}")
+            st.markdown("**What to measure:**")
+            st.markdown(", ".join(f"`{metric}`" for metric in case.measure))
+            st.markdown(f"**Expected good signal:** {case.expected_good_signal}")
+            st.markdown(f"**Expected bad signal:** {case.expected_bad_signal}")
+            st.markdown("**Mapping from old test IDs:** " + ", ".join(f"`{item}`" for item in case.old_mapping))
 
 
 def show_workflow() -> None:
@@ -729,10 +729,10 @@ def show_workflow() -> None:
 
 def main() -> None:
     ensure_data_dirs()
-    page = st.sidebar.radio("View", ["Screening Workflow", "Benchmark History", "Feature Test Cases"])
+    page = st.sidebar.radio("View", ["Screening Workflow", "Benchmark History", "Technical Evaluation Tests"])
     if page == "Benchmark History":
         show_benchmark_history()
-    elif page == "Feature Test Cases":
+    elif page == "Technical Evaluation Tests":
         show_feature_test_cases()
     else:
         show_workflow()
