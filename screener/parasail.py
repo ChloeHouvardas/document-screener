@@ -121,6 +121,11 @@ class ParasailClient:
             "chunk_index": context.chunk_index,
             "prompt_name": PROMPT_NAME,
             "model": self.settings.parasail_model,
+            "request_body": {
+                "model": self.settings.parasail_model,
+                "messages": messages,
+                "temperature": 0,
+            },
             "start_timestamp": start_timestamp,
             "end_timestamp": end_timestamp,
             "latency_ms": latency_ms,
